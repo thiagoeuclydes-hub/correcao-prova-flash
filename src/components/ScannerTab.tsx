@@ -23,7 +23,8 @@ import {
 interface ScannerTabProps {
   exam: Exam;
   allExams: Exam[];
-  authToken: string;
+  getAuthToken: () => Promise<string | null>;
+  onRequireAuth: () => void;
   onSessionExpired: () => void;
   onSelectExamByCode: (code: string) => Promise<Exam | null>;
   onSaveResult: (
@@ -61,7 +62,8 @@ function extractExamCodeFromQr(rawText: string): string | null {
 export function ScannerTab({
   exam,
   allExams,
-  authToken,
+  getAuthToken,
+  onRequireAuth,
   onSessionExpired,
   onSelectExamByCode,
   onSaveResult,
@@ -160,11 +162,20 @@ export function ScannerTab({
       setScanStatusLabel('Lendo cartão com IA...');
 
       try {
+        const token = await getAuthToken();
+        if (!token) {
+          setIsAnalyzing(false);
+          isProcessingRef.current = false;
+          setScanStatusLabel('Conecte sua conta Google para corrigir');
+          onRequireAuth();
+          return;
+        }
+
         const response = await fetch('/api/grade', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
+            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
             imageBase64: base64Image,
@@ -232,7 +243,7 @@ export function ScannerTab({
         isProcessingRef.current = false;
       }
     },
-    [onNotify]
+    [getAuthToken, onNotify, onRequireAuth, onSessionExpired]
   );
 
   const captureAndAnalyze = useCallback(

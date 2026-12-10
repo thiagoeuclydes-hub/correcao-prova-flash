@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 interface StoredCredential {
   username: string;
@@ -6,10 +8,17 @@ interface StoredCredential {
   hash: string;
 }
 
+interface GoogleCertCache {
+  certs: Record<string, string>;
+  expiresAt: number;
+}
+
 interface GlobalAuthStore {
   sessionSecret?: string;
   claimedCredential?: StoredCredential | null;
   failedAttempts?: Map<string, { count: number; resetAt: number }>;
+  googleCerts?: GoogleCertCache | null;
+  firebaseProjectId?: string;
 }
 
 const globalStore = globalThis as unknown as { __provaFlashAuth?: GlobalAuthStore };
@@ -17,9 +26,57 @@ if (!globalStore.__provaFlashAuth) {
   globalStore.__provaFlashAuth = {
     claimedCredential: null,
     failedAttempts: new Map(),
+    googleCerts: null,
   };
 }
 const store = globalStore.__provaFlashAuth;
+
+function getFirebaseProjectId(): string {
+  if (store.firebaseProjectId) return store.firebaseProjectId;
+  const envId = process.env.FIREBASE_PROJECT_ID?.trim();
+  if (envId) {
+    store.firebaseProjectId = envId;
+    return envId;
+  }
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    if (parsed.projectId) {
+      store.firebaseProjectId = parsed.projectId;
+      return parsed.projectId;
+    }
+  } catch {
+    // fallback below
+  }
+  store.firebaseProjectId = 'eighth-technique-0lxdt';
+  return store.firebaseProjectId;
+}
+
+async function getGoogleCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && store.googleCerts && store.googleCerts.expiresAt > now) {
+    return store.googleCerts.certs;
+  }
+
+  const response = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!response.ok) {
+    throw new Error(`Falha ao obter certificados de autenticação (${response.status}).`);
+  }
+
+  const cacheControl = response.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, parseInt(maxAgeMatch[1], 10)) : 3600;
+  const certs = (await response.json()) as Record<string, string>;
+
+  store.googleCerts = {
+    certs,
+    expiresAt: now + maxAgeSec * 1000,
+  };
+  return certs;
+}
 
 function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
@@ -216,4 +273,97 @@ export function verifySessionHeader(authHeader?: string): { valid: boolean; user
   } catch {
     return { valid: false };
   }
+}
+
+export async function verifyFirebaseIdToken(
+  token: string
+): Promise<{ valid: boolean; uid?: string; email?: string }> {
+  const parts = token.split('.');
+  if (parts.length !== 3) return { valid: false };
+
+  try {
+    const [headerB64, payloadB64, signatureB64] = parts;
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+      alg?: string;
+      kid?: string;
+    };
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+      return { valid: false };
+    }
+
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+      auth_time?: number;
+      email?: string;
+    };
+
+    const projectId = getFirebaseProjectId();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    if (payload.aud !== projectId) return { valid: false };
+    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return { valid: false };
+    if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+      return { valid: false };
+    }
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return { valid: false };
+    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return { valid: false };
+    if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300) {
+      return { valid: false };
+    }
+
+    let certs = await getGoogleCerts(false);
+    let certPem = certs[header.kid];
+    if (!certPem) {
+      certs = await getGoogleCerts(true);
+      certPem = certs[header.kid];
+    }
+    if (!certPem) return { valid: false };
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+
+    const sigOk = verifier.verify(certPem, Buffer.from(signatureB64, 'base64url'));
+    if (!sigOk) return { valid: false };
+
+    return {
+      valid: true,
+      uid: payload.sub,
+      email: payload.email,
+    };
+  } catch {
+    return { valid: false };
+  }
+}
+
+export async function verifyRequestAuth(authHeader?: string): Promise<{
+  valid: boolean;
+  uid?: string;
+  username?: string;
+}> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { valid: false };
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) return { valid: false };
+
+  const hmacSession = verifySessionHeader(authHeader);
+  if (hmacSession.valid) {
+    return { valid: true, username: hmacSession.username };
+  }
+
+  const fbSession = await verifyFirebaseIdToken(token);
+  if (fbSession.valid) {
+    return {
+      valid: true,
+      uid: fbSession.uid,
+      username: fbSession.email || fbSession.uid,
+    };
+  }
+
+  return { valid: false };
 }

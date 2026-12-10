@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { gradeAnswerSheet, type QuestionInput } from '../lib/grader.js';
-import { verifySessionHeader } from '../lib/auth.js';
+import { verifyRequestAuth } from '../lib/auth.js';
 import { readJsonBody } from '../lib/api-utils.js';
 
 interface VercelRequest extends IncomingMessage {
@@ -18,9 +18,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const session = verifySessionHeader(req.headers.authorization);
+  const session = await verifyRequestAuth(req.headers.authorization);
   if (!session.valid) {
-    res.status(401).json({ error: 'Sessão expirada ou não autenticada. Faça login novamente.' });
+    res.status(401).json({ error: 'Sessão expirada ou não autenticada. Conecte sua conta Google para corrigir.' });
     return;
   }
 

@@ -7,7 +7,7 @@ import {
   claimFirstAdmin,
   getAuthStatus,
   verifyLogin,
-  verifySessionHeader,
+  verifyRequestAuth,
 } from './lib/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -67,9 +67,9 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/grade', async (req, res) => {
-  const session = verifySessionHeader(req.headers.authorization);
+  const session = await verifyRequestAuth(req.headers.authorization);
   if (!session.valid) {
-    res.status(401).json({ error: 'Sessão expirada ou não autenticada. Faça login novamente.' });
+    res.status(401).json({ error: 'Sessão expirada ou não autenticada. Conecte sua conta Google para corrigir.' });
     return;
   }
 

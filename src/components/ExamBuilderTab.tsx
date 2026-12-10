@@ -191,7 +191,7 @@ export function ExamBuilderTab({
             className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
             <Save className="w-4 h-4" />
-            <span>{isSaving ? 'Salvando...' : 'Salvar Prova'}</span>
+            <span>{isSaving ? 'Salvando...' : isSignedIn ? 'Salvar na Nuvem' : 'Salvar Prova'}</span>
           </button>
 
           <button
