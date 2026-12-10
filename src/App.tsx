@@ -16,6 +16,7 @@ import { ResultsTab } from './components/ResultsTab';
 import { GuideTab } from './components/GuideTab';
 import { ExamsModal } from './components/ExamsModal';
 import { ShareExamModal } from './components/ShareExamModal';
+import { decodeExamTransferInput } from './lib/transfer';
 
 const STORAGE_EXAMS_KEY = 'prova_flash_exams_v1';
 const STORAGE_ACTIVE_KEY = 'prova_flash_active_exam_v1';
@@ -50,30 +51,9 @@ function loadLocalResults(): ExamResult[] {
 }
 
 function parseSharedExamFromHash(): Exam | null {
-  try {
-    const hash = window.location.hash;
-    if (!hash.startsWith('#import=')) return null;
-    const encoded = decodeURIComponent(hash.slice('#import='.length));
-    const binary = atob(encoded);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    const jsonStr = new TextDecoder().decode(bytes);
-    const parsed = JSON.parse(jsonStr) as Partial<Exam>;
-    if (!parsed.id || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-      return null;
-    }
-    return {
-      id: parsed.id,
-      ownerId: 'professor',
-      title: parsed.title || 'Avaliação Importada',
-      subject: parsed.subject || 'Geral',
-      studentClass: parsed.studentClass || 'Turma',
-      totalScore: Number(parsed.totalScore) || 10,
-      questions: parsed.questions,
-      updatedAtMs: Date.now(),
-    };
-  } catch {
-    return null;
-  }
+  if (typeof window === 'undefined') return null;
+  if (!window.location.hash.startsWith('#import=')) return null;
+  return decodeExamTransferInput(window.location.hash);
 }
 
 function sanitizeExamPayload(exam: Exam, ownerId: string): Exam {
@@ -131,13 +111,14 @@ function WorkspaceApp() {
   useEffect(() => {
     const imported = parseSharedExamFromHash();
     if (imported) {
+      const clean = sanitizeExamPayload(imported, 'professor');
       setExams((prev) => {
-        const filtered = prev.filter((e) => e.id !== imported.id);
-        return [imported, ...filtered];
+        const filtered = prev.filter((e) => e.id !== clean.id);
+        return [clean, ...filtered];
       });
-      setActiveExamId(imported.id);
+      setActiveExamId(clean.id);
       window.history.replaceState(null, '', window.location.pathname);
-      notify(`Prova "${imported.title}" (${imported.id}) carregada!`, 'success');
+      notify(`Prova "${clean.title}" (${clean.id}) carregada!`, 'success');
     }
   }, [notify]);
 
@@ -246,13 +227,26 @@ function WorkspaceApp() {
     });
   };
 
+  const handleImportTransferCode = (rawInput: string): boolean => {
+    const imported = decodeExamTransferInput(rawInput);
+    if (!imported) return false;
+    const clean = sanitizeExamPayload(imported, authUsername || 'professor');
+    setExams((prev) => {
+      const filtered = prev.filter((e) => e.id !== clean.id);
+      return [clean, ...filtered];
+    });
+    setActiveExamId(clean.id);
+    notify(`Prova "${clean.title}" (${clean.id}) importada!`, 'success');
+    return true;
+  };
+
   const handleImportBackup = async (data: { exams?: Exam[]; results?: ExamResult[] }) => {
     if (Array.isArray(data.exams)) {
       setExams((prev) => {
         const merged = [...prev];
         for (const ex of data.exams!) {
           if (ex?.id && !merged.some((p) => p.id === ex.id)) {
-            merged.unshift(ex);
+            merged.unshift(sanitizeExamPayload(ex, authUsername || 'professor'));
           }
         }
         return merged;
@@ -370,6 +364,7 @@ function WorkspaceApp() {
         activeExamId={activeExamId}
         onSelectExam={(id) => setActiveExamId(id)}
         onDeleteExam={handleDeleteExam}
+        onImportTransferCode={handleImportTransferCode}
         onClose={() => setExamsModalOpen(false)}
       />
 

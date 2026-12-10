@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { Exam } from '../types';
 
@@ -7,6 +8,7 @@ interface ExamsModalProps {
   activeExamId: string;
   onSelectExam: (examId: string) => void;
   onDeleteExam: (examId: string) => void;
+  onImportTransferCode: (rawInput: string) => boolean;
   onClose: () => void;
 }
 
@@ -16,9 +18,25 @@ export function ExamsModal({
   activeExamId,
   onSelectExam,
   onDeleteExam,
+  onImportTransferCode,
   onClose,
 }: ExamsModalProps) {
+  const [transferInput, setTransferInput] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+
   if (!isOpen) return null;
+
+  const handleImportSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setImportError(null);
+    const ok = onImportTransferCode(transferInput);
+    if (ok) {
+      setTransferInput('');
+      onClose();
+    } else {
+      setImportError('Código ou link inválido. Copie o código em "Abrir no Celular" e tente novamente.');
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -35,7 +53,40 @@ export function ExamsModal({
           </button>
         </div>
 
-        <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto pr-1">
+        {/* Importar prova de outro endereço (ex: AI Studio -> Vercel) */}
+        <form
+          onSubmit={handleImportSubmit}
+          className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2"
+        >
+          <label
+            htmlFor="import-transfer-code"
+            className="block text-xs font-semibold text-slate-700"
+          >
+            Trazer prova de outro endereço (cole o código ou link):
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="import-transfer-code"
+              type="text"
+              value={transferInput}
+              onChange={(e) => {
+                setTransferInput(e.target.value);
+                setImportError(null);
+              }}
+              placeholder="FLASHPROVA:..."
+              className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
+            />
+            <button
+              type="submit"
+              className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+            >
+              Importar
+            </button>
+          </div>
+          {importError && <p className="text-xs text-rose-700">{importError}</p>}
+        </form>
+
+        <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
           {exams.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-8">
               Nenhuma prova salva ainda.
